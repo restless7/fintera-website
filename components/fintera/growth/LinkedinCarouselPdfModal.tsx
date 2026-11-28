@@ -41,6 +41,71 @@ function sanitizeUrl(url: string | null | undefined): string {
   return "";
 }
 
+type SlideBodyBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "numbered_list"; items: Array<{ index: string; text: string }> }
+  | { type: "bullet_list"; items: string[] };
+
+function parseFormattedSlideBody(rawBody: string): SlideBodyBlock[] {
+  const clean = (rawBody || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return [];
+
+  // Detect inline or multiline numbered lists: e.g. "1) ... 2) ... 3) ..." or "1. ... 2. ..."
+  const numberedTokenRegex = /(?:^|\s)(\d{1,2})[.)]\s+/g;
+  const matches = Array.from(clean.matchAll(numberedTokenRegex));
+
+  if (matches.length >= 2) {
+    const blocks: SlideBodyBlock[] = [];
+    const firstMatchIdx = matches[0].index ?? 0;
+    const intro = clean.slice(0, firstMatchIdx).trim();
+    if (intro) {
+      blocks.push({ type: "paragraph", text: intro });
+    }
+
+    const items: Array<{ index: string; text: string }> = [];
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      const num = parseInt(m[1], 10);
+      const start = (m.index ?? 0) + m[0].length;
+      const end =
+        i + 1 < matches.length
+          ? (matches[i + 1].index ?? clean.length)
+          : clean.length;
+      const itemText = clean.slice(start, end).trim();
+      if (itemText) {
+        items.push({
+          index: num < 10 ? `0${num}` : String(num),
+          text: itemText,
+        });
+      }
+    }
+
+    if (items.length > 0) {
+      blocks.push({ type: "numbered_list", items });
+      return blocks;
+    }
+  }
+
+  // Fallback: split paragraphs and bullet lines cleanly
+  const paragraphs = clean.split(/\n{2,}/);
+  const blocks: SlideBodyBlock[] = [];
+  for (const p of paragraphs) {
+    const lines = p
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length > 1 && lines.every((l) => /^[-•*]\s+/.test(l))) {
+      blocks.push({
+        type: "bullet_list",
+        items: lines.map((l) => l.replace(/^[-•*]\s+/, "").trim()),
+      });
+    } else if (lines.length > 0) {
+      blocks.push({ type: "paragraph", text: lines.join(" ") });
+    }
+  }
+  return blocks.length > 0 ? blocks : [{ type: "paragraph", text: clean }];
+}
+
 interface CarouselSlide {
   slideNumber: number;
   role: "COVER" | "CONTEXT" | "INSIGHT" | "COMPARISON" | "CHECKLIST" | "CTA";
@@ -462,13 +527,50 @@ export function LinkedinCarouselPdfModal({
       s.role === "CTA"
         ? "Lee el análisis completo y explora tu escenario en el simulador."
         : s.body;
-    const bodyLines = wrapCanvasText(
-      (() => {
-        ctx.font = `400 31px ${fontStack}`;
-        return ctx;
-      })(),
-      bodyText,
-      contentW
+    const bodyBlocks = parseFormattedSlideBody(bodyText);
+
+    // Pre-compute wrapped lines & exact vertical height for structured formatting
+    const renderedBlocks = bodyBlocks.map((block) => {
+      if (block.type === "numbered_list") {
+        ctx.font = `400 28px ${fontStack}`;
+        const wrappedItems = block.items.map((it) => ({
+          index: it.index,
+          lines: wrapCanvasText(ctx, it.text, contentW - 68),
+        }));
+        const height = wrappedItems.reduce(
+          (acc, it, idx) =>
+            acc +
+            Math.max(42, it.lines.length * 40) +
+            (idx < wrappedItems.length - 1 ? 22 : 0),
+          0
+        );
+        return { type: "numbered_list" as const, items: wrappedItems, height };
+      }
+      if (block.type === "bullet_list") {
+        ctx.font = `400 28px ${fontStack}`;
+        const wrappedItems = block.items.map((txt) =>
+          wrapCanvasText(ctx, txt, contentW - 44)
+        );
+        const height = wrappedItems.reduce(
+          (acc, lines, idx) =>
+            acc + lines.length * 40 + (idx < wrappedItems.length - 1 ? 18 : 0),
+          0
+        );
+        return { type: "bullet_list" as const, items: wrappedItems, height };
+      }
+      ctx.font = `400 31px ${fontStack}`;
+      const lines = wrapCanvasText(ctx, block.text, contentW);
+      return {
+        type: "paragraph" as const,
+        lines,
+        height: lines.length * 46,
+      };
+    });
+
+    const totalBodyHeight = renderedBlocks.reduce(
+      (acc, blk, idx) =>
+        acc + blk.height + (idx < renderedBlocks.length - 1 ? 20 : 0),
+      0
     );
 
     const iconHeight = s.iconImageUrl ? 112 : 34;
@@ -479,7 +581,7 @@ export function LinkedinCarouselPdfModal({
       iconHeight +
       headlineLines.length * 60 +
       26 +
-      bodyLines.length * 46 +
+      totalBodyHeight +
       ctaExtraHeight;
 
     let curY = Math.max(205, 200 + (980 - totalMiddleH) / 2);
@@ -524,11 +626,64 @@ export function LinkedinCarouselPdfModal({
     }
     curY += 22;
 
-    ctx.fillStyle = palette.body;
-    ctx.font = `400 31px ${fontStack}`;
-    for (const line of bodyLines) {
-      ctx.fillText(line, padX, curY);
-      curY += 46;
+    for (let bIdx = 0; bIdx < renderedBlocks.length; bIdx++) {
+      const blk = renderedBlocks[bIdx];
+      if (blk.type === "numbered_list") {
+        for (let i = 0; i < blk.items.length; i++) {
+          const it = blk.items[i];
+          // Draw numbered pill badge
+          drawRoundedRect(ctx, padX, curY + 2, 48, 38, 10);
+          ctx.fillStyle =
+            s.tone === "light"
+              ? "rgba(0, 107, 98, 0.12)"
+              : "rgba(0, 196, 179, 0.18)";
+          ctx.fill();
+          ctx.strokeStyle = palette.accent;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = palette.accent;
+          ctx.font = `900 20px ${fontStack}`;
+          const numW = ctx.measureText(it.index).width;
+          ctx.fillText(it.index, padX + (48 - numW) / 2, curY + 11);
+
+          ctx.fillStyle = palette.body;
+          ctx.font = `400 28px ${fontStack}`;
+          let itemY = curY + 4;
+          for (const line of it.lines) {
+            ctx.fillText(line, padX + 68, itemY);
+            itemY += 40;
+          }
+          curY +=
+            Math.max(42, it.lines.length * 40) +
+            (i < blk.items.length - 1 ? 22 : 0);
+        }
+      } else if (blk.type === "bullet_list") {
+        for (let i = 0; i < blk.items.length; i++) {
+          const lines = blk.items[i];
+          ctx.fillStyle = s.accentColor;
+          ctx.beginPath();
+          ctx.arc(padX + 10, curY + 18, 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = palette.body;
+          ctx.font = `400 28px ${fontStack}`;
+          let itemY = curY;
+          for (const line of lines) {
+            ctx.fillText(line, padX + 36, itemY);
+            itemY += 40;
+          }
+          curY += lines.length * 40 + (i < blk.items.length - 1 ? 18 : 0);
+        }
+      } else {
+        ctx.fillStyle = palette.body;
+        ctx.font = `400 31px ${fontStack}`;
+        for (const line of blk.lines) {
+          ctx.fillText(line, padX, curY);
+          curY += 46;
+        }
+      }
+      if (bIdx < renderedBlocks.length - 1) curY += 20;
     }
 
     if (s.role === "CTA") {
@@ -701,7 +856,27 @@ export function LinkedinCarouselPdfModal({
             <a class="cta-link" href="${escapeHtml(simulatorUrl)}" target="_blank" rel="noopener noreferrer"><strong>Explorar el simulador</strong><span>finterasoluciones.co/simulador</span></a>
             <p class="slide-prose privacy-note">${escapeHtml(privacyCopy)}</p>
           </div>`
-              : `<p class="slide-prose">${escapeHtml(s.body)}</p>`
+              : parseFormattedSlideBody(s.body)
+                  .map((blk) => {
+                    if (blk.type === "numbered_list") {
+                      return `<div class="numbered-list">${blk.items
+                        .map(
+                          (it) =>
+                            `<div class="numbered-item"><span class="numbered-badge">${escapeHtml(it.index)}</span><p class="numbered-text">${escapeHtml(it.text)}</p></div>`
+                        )
+                        .join("")}</div>`;
+                    }
+                    if (blk.type === "bullet_list") {
+                      return `<ul class="bullet-list">${blk.items
+                        .map(
+                          (it) =>
+                            `<li><span class="bullet-dot" style="background:${escapeHtml(s.accentColor)};"></span><span>${escapeHtml(it)}</span></li>`
+                        )
+                        .join("")}</ul>`;
+                    }
+                    return `<p class="slide-prose">${escapeHtml(blk.text)}</p>`;
+                  })
+                  .join("")
           }
         </div>
 
@@ -886,15 +1061,73 @@ export function LinkedinCarouselPdfModal({
             text-shadow: var(--deck-shadow);
           }
           .slide-prose {
-            text-align: justify;
-            text-align-last: start;
+            text-align: left;
             overflow-wrap: break-word;
-            hyphens: auto;
+            hyphens: none;
             font-size: 31px;
-            line-height: 1.55;
+            line-height: 1.5;
             color: var(--deck-body);
             font-weight: 400;
             text-shadow: var(--deck-shadow);
+          }
+          .slide-prose + .slide-prose,
+          .slide-prose + .numbered-list {
+            margin-top: 20px;
+          }
+          .numbered-list {
+            display: grid;
+            gap: 22px;
+          }
+          .numbered-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 20px;
+          }
+          .numbered-badge {
+            flex-shrink: 0;
+            min-width: 48px;
+            height: 40px;
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: 900;
+            color: var(--deck-accent);
+            border: 1.5px solid var(--deck-accent);
+            background: rgba(0, 196, 179, 0.14);
+            margin-top: 3px;
+          }
+          .slide[data-tone="light"] .numbered-badge {
+            background: rgba(0, 107, 98, 0.1);
+          }
+          .numbered-text {
+            font-size: 28px;
+            line-height: 1.45;
+            color: var(--deck-body);
+            text-align: left;
+            hyphens: none;
+            text-shadow: var(--deck-shadow);
+          }
+          .bullet-list {
+            list-style: none;
+            display: grid;
+            gap: 18px;
+          }
+          .bullet-list li {
+            display: flex;
+            align-items: flex-start;
+            gap: 16px;
+            font-size: 28px;
+            line-height: 1.45;
+            color: var(--deck-body);
+          }
+          .bullet-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 999px;
+            margin-top: 14px;
+            flex-shrink: 0;
           }
           .cta-content { display: grid; gap: 24px; }
           .cta-link { display: block; width: fit-content; max-width: 100%; color: var(--deck-text); text-align: left; text-decoration: none; }
@@ -1122,7 +1355,7 @@ export function LinkedinCarouselPdfModal({
                 <div key={s.slideNumber} className="space-y-2">
                   <div
                     data-tone={s.tone}
-                    className="fintera-carousel-slide flex flex-col justify-between rounded-2xl border border-slate-700/80 px-6 pt-6 pb-2.5 shadow-2xl aspect-[4/5] min-h-[420px] transition-transform hover:-translate-y-1 duration-200 relative overflow-hidden group"
+                    className="fintera-carousel-slide flex flex-col justify-between rounded-2xl border border-slate-700/80 px-6 pt-6 pb-3 shadow-2xl aspect-[4/5] min-h-[420px] transition-transform hover:-translate-y-1 duration-200 relative overflow-hidden group"
                     style={
                       s.blurBackground
                         ? undefined
@@ -1230,18 +1463,86 @@ export function LinkedinCarouselPdfModal({
                           </p>
                         </div>
                       ) : (
-                        <p className="carousel-prose mt-2 text-xs leading-relaxed font-normal">
-                          {s.body}
-                        </p>
+                        <div className="mt-2.5 space-y-2">
+                          {parseFormattedSlideBody(s.body).map((blk, bIdx) => {
+                            if (blk.type === "numbered_list") {
+                              return (
+                                <ol key={bIdx} className="space-y-2.5">
+                                  {blk.items.map((it) => (
+                                    <li
+                                      key={it.index}
+                                      className="flex items-start gap-2.5 text-left"
+                                    >
+                                      <span
+                                        className="mt-0.5 inline-flex h-5 min-w-[24px] shrink-0 items-center justify-center rounded-md border text-[10px] font-black tracking-tight"
+                                        style={{
+                                          color:
+                                            s.tone === "light"
+                                              ? "#006B62"
+                                              : "#00C4B3",
+                                          borderColor:
+                                            s.tone === "light"
+                                              ? "rgba(0, 107, 98, 0.45)"
+                                              : "rgba(0, 196, 179, 0.55)",
+                                          backgroundColor:
+                                            s.tone === "light"
+                                              ? "rgba(0, 107, 98, 0.1)"
+                                              : "rgba(0, 196, 179, 0.15)",
+                                        }}
+                                      >
+                                        {it.index}
+                                      </span>
+                                      <span className="carousel-prose text-[11.5px] leading-relaxed font-normal">
+                                        {it.text}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ol>
+                              );
+                            }
+                            if (blk.type === "bullet_list") {
+                              return (
+                                <ul key={bIdx} className="space-y-2">
+                                  {blk.items.map((it, idx) => (
+                                    <li
+                                      key={idx}
+                                      className="flex items-start gap-2 text-left"
+                                    >
+                                      <span
+                                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor: s.accentColor,
+                                        }}
+                                      />
+                                      <span className="carousel-prose text-[11.5px] leading-relaxed font-normal">
+                                        {it}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              );
+                            }
+                            return (
+                              <p
+                                key={bIdx}
+                                className="carousel-prose text-xs leading-relaxed font-normal"
+                              >
+                                {blk.text}
+                              </p>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  <div className="carousel-bottom mt-2 flex items-center justify-between border-t pt-2 text-[10px] relative z-10">
-                    <span className="carousel-footer font-semibold max-w-[190px] leading-tight">
+                  <div className="carousel-bottom mt-2 flex shrink-0 items-center justify-between border-t pt-2 text-[10px] relative z-10">
+                    <span className="carousel-footer font-semibold max-w-[200px] leading-snug">
                       {s.footerTag}
                     </span>
-                    <span className="carousel-country font-bold">Colombia</span>
+                    <span className="carousel-country font-bold shrink-0">
+                      Colombia
+                    </span>
                   </div>
                 </div>
                 <button

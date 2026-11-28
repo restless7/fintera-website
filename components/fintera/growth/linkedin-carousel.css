@@ -43,10 +43,9 @@
 }
 .fintera-carousel-slide .carousel-prose {
   color: var(--deck-body);
-  text-align: justify;
-  text-align-last: start;
+  text-align: left;
   overflow-wrap: break-word;
-  hyphens: auto;
+  hyphens: none;
 }
 .fintera-carousel-slide .carousel-eyebrow,
 .fintera-carousel-slide .carousel-country {
