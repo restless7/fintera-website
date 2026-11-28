@@ -51,6 +51,7 @@ interface CarouselSlide {
   accentColor: string;
   bgImageUrl: string;
   tone: "light" | "dark";
+  blurBackground?: boolean;
   iconImageUrl?: string;
 }
 
@@ -65,33 +66,39 @@ const slideStyles = [
     accent: "#00C4B3",
     tone: "dark" as const,
     bgImage: "/images/brand-system/carousel/carousel-cover-architecture.webp",
+    blurBackground: false,
   },
   {
     accent: "#FFD447",
     tone: "light" as const,
     bgImage: "/images/brand-system/signatures/fintera-clarity-path.webp",
+    blurBackground: true,
   },
   {
     accent: "#00C4B3",
     tone: "light" as const,
     bgImage:
       "/images/brand-system/signatures/fintera-financial-signal-network.webp",
+    blurBackground: false,
   },
   {
     accent: "#38BDF8",
     tone: "light" as const,
     bgImage:
       "/images/brand-system/signatures/fintera-financial-signal-network.webp",
+    blurBackground: false,
   },
   {
     accent: "#34D399",
     tone: "dark" as const,
     bgImage: "/images/brand-system/signatures/fintera-knowledge-grid.webp",
+    blurBackground: false,
   },
   {
     accent: "#FFD447",
     tone: "dark" as const,
     bgImage: "/images/brand-system/carousel/carousel-cta-final.webp",
+    blurBackground: false,
   },
 ];
 
@@ -151,6 +158,7 @@ export function LinkedinCarouselPdfModal({
           accentColor: styleVariant.accent,
           bgImageUrl: styleVariant.bgImage,
           tone: styleVariant.tone,
+          blurBackground: styleVariant.blurBackground,
           iconImageUrl:
             idx === 2
               ? pillarConceptIcon
@@ -249,6 +257,7 @@ export function LinkedinCarouselPdfModal({
         accentColor: styleVariant.accent,
         bgImageUrl: styleVariant.bgImage,
         tone: styleVariant.tone,
+        blurBackground: styleVariant.blurBackground,
       };
     });
   }, [item, pillarCfg, pillarConceptIcon]);
@@ -368,13 +377,22 @@ export function LinkedinCarouselPdfModal({
     const fontStack =
       '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
-    // 1. Background cover image
+    // 1. Background cover image (with optional blur + frosted veil for readability)
     try {
       const bgImg = await loadImage(s.bgImageUrl);
-      const scale = Math.max(W / bgImg.width, H / bgImg.height);
+      const scale = Math.max(W / bgImg.width, H / bgImg.height) * (s.blurBackground ? 1.06 : 1);
       const dw = bgImg.width * scale;
       const dh = bgImg.height * scale;
+      ctx.save();
+      if (s.blurBackground) {
+        ctx.filter = "blur(18px)";
+      }
       ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+      if (s.blurBackground) {
+        ctx.fillStyle = "rgba(247, 249, 252, 0.58)";
+        ctx.fillRect(0, 0, W, H);
+      }
     } catch {
       ctx.fillStyle = s.tone === "light" ? "#F7F7F7" : "#0A2342";
       ctx.fillRect(0, 0, W, H);
@@ -638,7 +656,16 @@ export function LinkedinCarouselPdfModal({
     const slidesHtml = slides
       .map(
         (s, idx) => `
-      <div class="slide slide-${idx + 1}" data-tone="${s.tone}" style="background-image: url('${sanitizeUrl(origin + s.bgImageUrl)}');">
+      <div class="slide slide-${idx + 1}" data-tone="${s.tone}" style="${
+        s.blurBackground
+          ? ""
+          : `background-image: url('${sanitizeUrl(origin + s.bgImageUrl)}');`
+      }">
+        ${
+          s.blurBackground
+            ? `<div class="slide-bg-blur" style="background-image: url('${sanitizeUrl(origin + s.bgImageUrl)}');"></div><div class="slide-bg-veil"></div>`
+            : ""
+        }
         <div class="top-row">
           <div class="brand-brandmark">
             <img src="${sanitizeUrl(origin + "/images/shieldlogo.png")}" alt="FINTERA" class="logo-shield" />
@@ -734,9 +761,29 @@ export function LinkedinCarouselPdfModal({
             justify-content: space-between;
             page-break-after: always;
             position: relative;
+            overflow: hidden;
             background-size: cover;
             background-position: center;
             border-bottom: 12px solid #00C4B3;
+          }
+          .slide-bg-blur {
+            position: absolute;
+            inset: -28px;
+            background-size: cover;
+            background-position: center;
+            filter: blur(18px);
+            transform: scale(1.04);
+            z-index: 0;
+          }
+          .slide-bg-veil {
+            position: absolute;
+            inset: 0;
+            background: rgba(247, 249, 252, 0.58);
+            z-index: 0;
+          }
+          .top-row, .middle, .bottom-row {
+            position: relative;
+            z-index: 1;
           }
 
           .slide[data-tone="light"] {
@@ -1076,12 +1123,32 @@ export function LinkedinCarouselPdfModal({
                   <div
                     data-tone={s.tone}
                     className="fintera-carousel-slide flex flex-col justify-between rounded-2xl border border-slate-700/80 px-6 pt-6 pb-2.5 shadow-2xl aspect-[4/5] min-h-[420px] transition-transform hover:-translate-y-1 duration-200 relative overflow-hidden group"
-                    style={{
-                      backgroundImage: `url('${s.bgImageUrl}')`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                    }}
+                    style={
+                      s.blurBackground
+                        ? undefined
+                        : {
+                            backgroundImage: `url('${s.bgImageUrl}')`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                          }
+                    }
                   >
+                    {s.blurBackground && (
+                      <>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -inset-3 bg-cover bg-center scale-105"
+                          style={{
+                            backgroundImage: `url('${s.bgImageUrl}')`,
+                            filter: "blur(9px)",
+                          }}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-[#F7F9FC]/60"
+                        />
+                      </>
+                    )}
                   <div className="space-y-3 relative z-10">
                     {/* Top Row with Official Shield Logo & Slide Number */}
                     <div className="carousel-top flex items-center justify-between border-b pb-2.5">
