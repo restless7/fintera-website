@@ -5,15 +5,13 @@ import Image from "next/image";
 import {
   CheckCircle2,
   ClipboardCopy,
-  ExternalLink,
+  Download,
   FileDown,
+  ImageDown,
   Layers,
   Palette,
   ShieldCheck,
-  Sparkles,
   X,
-  FileText,
-  BadgeCheck,
 } from "lucide-react";
 import {
   FINTERA_CONTENT_PILLARS,
@@ -82,7 +80,8 @@ const slideStyles = [
   {
     accent: "#38BDF8",
     tone: "light" as const,
-    bgImage: "/images/brand-system/carousel/carousel-data-comparison.webp",
+    bgImage:
+      "/images/brand-system/signatures/fintera-financial-signal-network.webp",
   },
   {
     accent: "#34D399",
@@ -101,6 +100,10 @@ export function LinkedinCarouselPdfModal({
   onClose,
 }: LinkedinCarouselPdfModalProps) {
   const [copiedCaption, setCopiedCaption] = useState(false);
+  const [exportingPngs, setExportingPngs] = useState(false);
+  const [exportingSlideNum, setExportingSlideNum] = useState<number | null>(
+    null
+  );
   const exportBlocked = !isDevelopedCalendarItem(item);
   const pillarCfg =
     FINTERA_CONTENT_PILLARS[item.pillar as FinteraContentPillarKey] ||
@@ -275,6 +278,357 @@ export function LinkedinCarouselPdfModal({
     }
   };
 
+  const loadImage = (src: string): Promise<HTMLImageElement> =>
+    new Promise((resolve, reject) => {
+      const img = new window.Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`No se pudo cargar: ${src}`));
+      img.src = src;
+    });
+
+  const wrapCanvasText = (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    maxWidth: number
+  ): string[] => {
+    const words = text.split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let currentLine = "";
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      if (ctx.measureText(testLine).width > maxWidth && currentLine) {
+        lines.push(currentLine);
+        currentLine = word;
+      } else {
+        currentLine = testLine;
+      }
+    }
+    if (currentLine) lines.push(currentLine);
+    return lines;
+  };
+
+  const drawRoundedRect = (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  };
+
+  const renderSlideToPngBlob = async (
+    s: CarouselSlide
+  ): Promise<Blob | null> => {
+    const W = 1080;
+    const H = 1350;
+    const padX = 96;
+    const contentW = W - padX * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const palette =
+      s.tone === "light"
+        ? {
+            text: "#0A2342",
+            body: "#0A2342",
+            muted: "#334155",
+            accent: "#006B62",
+            warm: "#805600",
+            line: "rgba(10, 35, 66, 0.25)",
+            chipBg: "rgba(128, 86, 0, 0.08)",
+            chipLine: "rgba(128, 86, 0, 0.5)",
+          }
+        : {
+            text: "#FFFFFF",
+            body: "#F1F5F9",
+            muted: "#CBD5E1",
+            accent: "#00C4B3",
+            warm: "#FFD447",
+            line: "rgba(255, 255, 255, 0.22)",
+            chipBg: "rgba(255, 212, 71, 0.15)",
+            chipLine: "rgba(255, 212, 71, 0.5)",
+          };
+
+    const fontStack =
+      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+    // 1. Background cover image
+    try {
+      const bgImg = await loadImage(s.bgImageUrl);
+      const scale = Math.max(W / bgImg.width, H / bgImg.height);
+      const dw = bgImg.width * scale;
+      const dh = bgImg.height * scale;
+      ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    } catch {
+      ctx.fillStyle = s.tone === "light" ? "#F7F7F7" : "#0A2342";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 2. Bottom brand bar
+    ctx.fillStyle = "#00C4B3";
+    ctx.fillRect(0, H - 12, W, 12);
+
+    // 3. Top row (logo + brand + slide counter chip)
+    try {
+      const logoImg = await loadImage("/images/shieldlogo.png");
+      ctx.drawImage(logoImg, padX, 78, 58, 58);
+    } catch {
+      // Skip logo if unreachable
+    }
+    ctx.fillStyle = palette.text;
+    ctx.font = `900 30px ${fontStack}`;
+    ctx.textBaseline = "top";
+    ctx.fillText("FINTERA", padX + 74, 80);
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = `500 16px ${fontStack}`;
+    ctx.fillText("Banca Hipotecaria & B2B", padX + 74, 116);
+
+    const chipText = `0${s.slideNumber} / 0${slides.length}`;
+    ctx.font = `800 20px ${fontStack}`;
+    const chipW = ctx.measureText(chipText).width + 44;
+    const chipH = 42;
+    const chipX = W - padX - chipW;
+    const chipY = 84;
+    drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 999);
+    ctx.fillStyle = palette.chipBg;
+    ctx.fill();
+    ctx.strokeStyle = palette.chipLine;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = palette.warm;
+    ctx.fillText(chipText, chipX + 22, chipY + 11);
+
+    // Top divider
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, 166);
+    ctx.lineTo(W - padX, 166);
+    ctx.stroke();
+
+    // 4. Middle content block (vertically centered between y=200 and y=1180)
+    const eyebrowLines = wrapCanvasText(
+      (() => {
+        ctx.font = `800 20px ${fontStack}`;
+        return ctx;
+      })(),
+      s.eyebrow.toUpperCase(),
+      contentW
+    );
+    const headlineLines = wrapCanvasText(
+      (() => {
+        ctx.font = `900 50px ${fontStack}`;
+        return ctx;
+      })(),
+      s.headline,
+      contentW
+    );
+    const bodyText =
+      s.role === "CTA"
+        ? "Lee el análisis completo y explora tu escenario en el simulador."
+        : s.body;
+    const bodyLines = wrapCanvasText(
+      (() => {
+        ctx.font = `400 31px ${fontStack}`;
+        return ctx;
+      })(),
+      bodyText,
+      contentW
+    );
+
+    const iconHeight = s.iconImageUrl ? 112 : 34;
+    const ctaExtraHeight = s.role === "CTA" ? 260 : 0;
+    const totalMiddleH =
+      eyebrowLines.length * 28 +
+      16 +
+      iconHeight +
+      headlineLines.length * 60 +
+      26 +
+      bodyLines.length * 46 +
+      ctaExtraHeight;
+
+    let curY = Math.max(205, 200 + (980 - totalMiddleH) / 2);
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = `800 20px ${fontStack}`;
+    for (const line of eyebrowLines) {
+      ctx.fillText(line, padX, curY);
+      curY += 28;
+    }
+    curY += 14;
+
+    if (s.iconImageUrl) {
+      try {
+        const iconImg = await loadImage(s.iconImageUrl);
+        drawRoundedRect(ctx, padX, curY, 84, 84, 18);
+        ctx.fillStyle = "#0A2342";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0, 196, 179, 0.55)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.drawImage(iconImg, padX + 8, curY + 8, 68, 68);
+      } catch {
+        // Skip icon if missing
+      }
+      drawRoundedRect(ctx, padX + 106, curY + 37, 110, 10, 999);
+      ctx.fillStyle = s.accentColor;
+      ctx.fill();
+      curY += 110;
+    } else {
+      drawRoundedRect(ctx, padX, curY, 110, 10, 999);
+      ctx.fillStyle = s.accentColor;
+      ctx.fill();
+      curY += 34;
+    }
+
+    ctx.fillStyle = palette.text;
+    ctx.font = `900 50px ${fontStack}`;
+    for (const line of headlineLines) {
+      ctx.fillText(line, padX, curY);
+      curY += 60;
+    }
+    curY += 22;
+
+    ctx.fillStyle = palette.body;
+    ctx.font = `400 31px ${fontStack}`;
+    for (const line of bodyLines) {
+      ctx.fillText(line, padX, curY);
+      curY += 46;
+    }
+
+    if (s.role === "CTA") {
+      curY += 22;
+      const links = [
+        { label: "Leer el análisis completo", url: "finterasoluciones.co/insights" },
+        { label: "Explorar el simulador", url: "finterasoluciones.co/simulador" },
+      ];
+      for (const lnk of links) {
+        ctx.fillStyle = palette.text;
+        ctx.font = `700 28px ${fontStack}`;
+        ctx.fillText(lnk.label, padX, curY);
+        curY += 34;
+        ctx.fillStyle = palette.muted;
+        ctx.font = `400 22px ${fontStack}`;
+        ctx.fillText(lnk.url, padX, curY);
+        curY += 42;
+      }
+      curY += 8;
+      ctx.strokeStyle = palette.line;
+      ctx.beginPath();
+      ctx.moveTo(padX, curY);
+      ctx.lineTo(W - padX, curY);
+      ctx.stroke();
+      curY += 18;
+      ctx.fillStyle = palette.muted;
+      ctx.font = `400 22px ${fontStack}`;
+      const privLines = wrapCanvasText(ctx, privacyCopy, contentW);
+      for (const pl of privLines) {
+        ctx.fillText(pl, padX, curY);
+        curY += 32;
+      }
+    }
+
+    // 5. Lowered bottom footer (sits cleanly below graphic bar in Slide 3/4)
+    const footerDividerY = H - 102;
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, footerDividerY);
+    ctx.lineTo(W - padX, footerDividerY);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = `700 21px ${fontStack}`;
+    ctx.fillText(s.footerTag, padX, footerDividerY + 18);
+
+    ctx.fillStyle = palette.muted;
+    ctx.font = `400 16px ${fontStack}`;
+    ctx.fillText(
+      "Inteligencia Financiera con Trato Humano · Colombia",
+      padX,
+      footerDividerY + 48
+    );
+
+    const badgeText = "Auditoría E-E-A-T · Fuentes Primarias";
+    ctx.font = `800 18px ${fontStack}`;
+    const badgeW = ctx.measureText(badgeText).width + 44;
+    const badgeH = 44;
+    const badgeX = W - padX - badgeW;
+    const badgeY = footerDividerY + 18;
+    drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 12);
+    ctx.fillStyle = "#00C4B3";
+    ctx.fill();
+    ctx.fillStyle = "#0A2342";
+    ctx.fillText(badgeText, badgeX + 22, badgeY + 13);
+
+    return new Promise((resolve) =>
+      canvas.toBlob((blob) => resolve(blob), "image/png", 1.0)
+    );
+  };
+
+  const triggerPngDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleDownloadSingleSlidePng = async (s: CarouselSlide) => {
+    if (exportBlocked || exportingPngs) return;
+    setExportingSlideNum(s.slideNumber);
+    try {
+      const blob = await renderSlideToPngBlob(s);
+      if (blob) {
+        triggerPngDownload(
+          blob,
+          `${item.slug}-lamina-0${s.slideNumber}.png`
+        );
+      }
+    } finally {
+      setExportingSlideNum(null);
+    }
+  };
+
+  const handleExportAllPngImages = async () => {
+    if (exportBlocked || exportingPngs) return;
+    setExportingPngs(true);
+    try {
+      for (const s of slides) {
+        const blob = await renderSlideToPngBlob(s);
+        if (blob) {
+          triggerPngDownload(
+            blob,
+            `${item.slug}-lamina-0${s.slideNumber}.png`
+          );
+          await new Promise((r) => setTimeout(r, 220));
+        }
+      }
+    } finally {
+      setExportingPngs(false);
+    }
+  };
+
   const handlePrintPdfDeck = () => {
     if (exportBlocked) return;
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -374,7 +728,7 @@ export function LinkedinCarouselPdfModal({
             width: 1080px;
             height: 1350px;
             aspect-ratio: 4/5;
-            padding: 96px;
+            padding: 96px 96px 36px 96px;
             display: flex;
             flex-direction: column;
             justify-content: space-between;
@@ -505,7 +859,7 @@ export function LinkedinCarouselPdfModal({
             align-items: center;
             justify-content: space-between;
             border-top: 1px solid var(--deck-line);
-            padding-top: 36px;
+            padding-top: 18px;
           }
           .claim {
             font-size: 22px;
@@ -632,14 +986,27 @@ export function LinkedinCarouselPdfModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportingPngs}
+              onClick={handleExportAllPngImages}
+              className="admin-button admin-button-primary text-xs flex items-center gap-2"
+            >
+              <ImageDown size={15} />
+              <span>
+                {exportingPngs
+                  ? "Generando 6 PNG (1080×1350)..."
+                  : "Exportar Imágenes (6 PNG · 1080×1350)"}
+              </span>
+            </button>
             <button
               type="button"
               onClick={handlePrintPdfDeck}
-              className="admin-button admin-button-primary text-xs flex items-center gap-2"
+              className="admin-button text-xs flex items-center gap-2"
             >
               <FileDown size={15} />
-              <span>Exportar PDF 1080×1350 para LinkedIn</span>
+              <span>Exportar PDF 1080×1350</span>
             </button>
             <button
               type="button"
@@ -705,16 +1072,16 @@ export function LinkedinCarouselPdfModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {slides.map((s) => {
               return (
-                <div
-                  key={s.slideNumber}
-                  data-tone={s.tone}
-                  className="fintera-carousel-slide flex flex-col justify-between rounded-2xl border border-slate-700/80 p-6 shadow-2xl aspect-[4/5] min-h-[420px] transition-transform hover:-translate-y-1 duration-200 relative overflow-hidden group"
-                  style={{
-                    backgroundImage: `url('${s.bgImageUrl}')`,
-                    backgroundSize: "cover",
-                    backgroundPosition: "center",
-                  }}
-                >
+                <div key={s.slideNumber} className="space-y-2">
+                  <div
+                    data-tone={s.tone}
+                    className="fintera-carousel-slide flex flex-col justify-between rounded-2xl border border-slate-700/80 px-6 pt-6 pb-2.5 shadow-2xl aspect-[4/5] min-h-[420px] transition-transform hover:-translate-y-1 duration-200 relative overflow-hidden group"
+                    style={{
+                      backgroundImage: `url('${s.bgImageUrl}')`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }}
+                  >
                   <div className="space-y-3 relative z-10">
                     {/* Top Row with Official Shield Logo & Slide Number */}
                     <div className="carousel-top flex items-center justify-between border-b pb-2.5">
@@ -803,13 +1170,27 @@ export function LinkedinCarouselPdfModal({
                     </div>
                   </div>
 
-                  <div className="carousel-bottom mt-4 flex items-center justify-between border-t pt-2.5 text-[10px] relative z-10">
-                    <span className="carousel-footer font-semibold max-w-[190px]">
+                  <div className="carousel-bottom mt-2 flex items-center justify-between border-t pt-2 text-[10px] relative z-10">
+                    <span className="carousel-footer font-semibold max-w-[190px] leading-tight">
                       {s.footerTag}
                     </span>
                     <span className="carousel-country font-bold">Colombia</span>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  disabled={exportingSlideNum === s.slideNumber || exportingPngs}
+                  onClick={() => handleDownloadSingleSlidePng(s)}
+                  className="admin-button w-full justify-center text-[11px] py-1.5"
+                >
+                  <Download size={12} />
+                  <span>
+                    {exportingSlideNum === s.slideNumber
+                      ? `Generando Lámina 0${s.slideNumber}...`
+                      : `Descargar Lámina 0${s.slideNumber} (PNG 1080×1350)`}
+                  </span>
+                </button>
+              </div>
               );
             })}
           </div>

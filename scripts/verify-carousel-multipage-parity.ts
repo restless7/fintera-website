@@ -53,7 +53,7 @@ export function runCarouselParityVerification() {
       "/images/brand-system/carousel/carousel-cover-architecture.webp",
       "/images/brand-system/signatures/fintera-clarity-path.webp",
       "/images/brand-system/signatures/fintera-financial-signal-network.webp",
-      "/images/brand-system/carousel/carousel-data-comparison.webp",
+      "/images/brand-system/signatures/fintera-financial-signal-network.webp",
       "/images/brand-system/signatures/fintera-knowledge-grid.webp",
       "/images/brand-system/carousel/carousel-cta-final.webp",
     ];

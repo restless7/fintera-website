@@ -552,7 +552,7 @@ export function LinkedinPlanClient({
                         className="admin-button w-full justify-center text-xs border-[#FFD447]/60 text-[#FFD447]"
                       >
                         <FileDown size={12} />
-                        <span>Exportar Carrusel PDF (1080×1350)</span>
+                        <span>Exportar Carrusel (PNG / PDF · 1080×1350)</span>
                       </button>
                     </div>
                   ) : (
